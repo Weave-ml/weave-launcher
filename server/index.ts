@@ -10,7 +10,7 @@ import { neoForgeVersions } from "./neoforge";
 import { seriesFor } from "./engine";
 import type { LauncherState } from "../shared/types";
 
-const PORT = Number.parseInt(process.env.PORT ?? "8787", 10);
+const PORT = Number.parseInt(process.env.PORT ?? "", 10) || 8787;
 const HOST = "127.0.0.1";
 const DIST = path.join(WORKSPACE_ROOT, "dist");
 
