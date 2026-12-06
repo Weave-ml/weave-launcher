@@ -44,6 +44,8 @@ const VERSIONS = [
   "1.12.2",
 ];
 
+const WEAVE_VERSIONS = ["1.21.1"];
+
 const LOADERS = [
   { value: "weave", label: "Weave" },
   { value: "fabric", label: "Fabric" },
@@ -550,14 +552,20 @@ export function ProfilesPage({
               <Select
                 value={loader}
                 options={LOADERS}
-                onChange={setLoader}
+                onChange={(value) => {
+                  setLoader(value);
+                  if (value === "weave") setMinecraft("1.21.1");
+                }}
                 disabled={Boolean(preset)}
               />
             </Field>
             <Field label="Minecraft version">
               <Select
                 value={minecraft}
-                options={VERSIONS.map((version) => ({ value: version, label: version }))}
+                options={(preset?.loader === "weave" || loader === "weave"
+                  ? WEAVE_VERSIONS
+                  : VERSIONS
+                ).map((version) => ({ value: version, label: version }))}
                 onChange={setMinecraft}
                 disabled={Boolean(preset)}
               />

@@ -162,6 +162,7 @@ fn bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> {
 fn save_profile(state: State<'_, AppState>, profile: Profile) -> Result<Profile, String> {
     let mut store = lock_store(&state)?;
     let mut profile = profile;
+    check_weave_target(&profile.loader, &profile.minecraft)?;
     let existing = store.profiles.iter().position(|item| item.id == profile.id);
     if let Some(index) = existing {
         let old = store.profiles[index].clone();
@@ -256,6 +257,17 @@ struct CreateProfileArgs {
 /// Refuses explicit loader/version overrides that contradict a preset's target.
 /// The MCP server and the New Profile flow both use this so a preset can never
 /// be combined with a loader or Minecraft version it was not pinned for.
+/// Weave's Fabric runtime currently targets one game version; refuse to build a
+/// profile that would silently launch as plain NeoForge on another version.
+fn check_weave_target(loader: &str, minecraft: &str) -> Result<(), String> {
+    if loader == "weave" && minecraft != "1.21.1" {
+        return Err(format!(
+            "Weave currently supports Minecraft 1.21.1 only (got {minecraft})"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn check_preset_target(
     preset: &Preset,
     loader: Option<&str>,
@@ -296,7 +308,8 @@ fn create_profile(state: State<'_, AppState>, args: CreateProfileArgs) -> Result
         .minecraft
         .clone()
         .or_else(|| preset.as_ref().map(|p| p.minecraft.clone()))
-        .unwrap_or_else(|| "1.21.1".into());
+                    .unwrap_or_else(|| "1.21.1".into());
+    check_weave_target(&loader, &minecraft)?;
     let profile_name = if args.name.trim().is_empty() {
         "New profile".to_string()
     } else {

@@ -54,6 +54,8 @@ import type {
   ScanReport,
 } from "../types";
 
+const WEAVE_VERSIONS = ["1.21.1"];
+
 const VERSIONS = [
   "26.3",
   "1.21.5",
@@ -1961,13 +1963,22 @@ function SettingsTab({
                   { value: "neoforge", label: "NeoForge" },
                   { value: "vanilla", label: "Vanilla" },
                 ]}
-                onChange={(value) => setDraft({ ...draft, loader: value, loaderVersion: null })}
+                onChange={(value) =>
+                  setDraft({
+                    ...draft,
+                    loader: value,
+                    loaderVersion: null,
+                    ...(value === "weave" ? { minecraft: "1.21.1" } : {}),
+                  })
+                }
               />
             </Field>
             <Field label="Minecraft">
               <Select
                 value={draft.minecraft}
-                options={VERSIONS.map((version) => ({ value: version, label: version }))}
+                options={(draft.loader === "weave" ? WEAVE_VERSIONS : VERSIONS).map(
+                  (version) => ({ value: version, label: version }),
+                )}
                 onChange={(value) => setDraft({ ...draft, minecraft: value, loaderVersion: null })}
               />
             </Field>
