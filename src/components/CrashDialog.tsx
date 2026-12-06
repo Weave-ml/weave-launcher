@@ -1,4 +1,4 @@
-import { Clipboard, FileText, TriangleAlert, Upload } from "lucide-react";
+import { Bug, Clipboard, FileText, TriangleAlert, Upload } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import { copyText } from "../lib/clipboard";
@@ -41,6 +41,12 @@ export function CrashDialog({ info, onClose }: { info: CrashInfo | null; onClose
       ...(info!.details.length ? ["", ...info!.details] : []),
       "",
       info!.logTail || "(no log output)",
+      "",
+      "---",
+      "Report this crash to Weave, not the mod author:",
+      "https://github.com/Weave-ml/weave-loader/issues/new?template=crash-report.yml",
+      "Weave is the loader running this pack. Include this log and the mod list.",
+      "Remove Weave to check whether the same crash happens without it.",
     ].join("\n");
     const ok = await copyText(text);
     toast(ok ? "Crash details copied" : "Could not copy — select the log and copy it", ok ? "success" : "error");
@@ -59,6 +65,32 @@ export function CrashDialog({ info, onClose }: { info: CrashInfo | null; onClose
               {info.name}
               {info.code !== null ? ` · exit code ${info.code}` : ""}
             </p>
+          </div>
+        </div>
+
+        <div className="flex items-start gap-3 rounded-xl border border-[#2A3C3A] bg-[#101A19] px-4 py-3">
+          <span className="mt-0.5 flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-[#1B2F2C] text-[#9FE8D8]">
+            <Bug size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[13px] font-medium text-[#CFF5EC]">
+              Report this to Weave, not the mod author
+            </p>
+            <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#9FC4BC]">
+              Weave is the loader that runs this pack. A crash here is usually a loader,
+              bridge or mod-interaction bug, so send the report to Weave first. If it still
+              happens with Weave removed, then it belongs to the mod.
+            </p>
+            <button
+              onClick={() =>
+                void api.openUrl(
+                  "https://github.com/Weave-ml/weave-loader/issues/new?template=crash-report.yml",
+                )
+              }
+              className="mt-2 rounded-md border border-[#2F5A52] bg-[#172825] px-2.5 py-1.5 text-[11px] text-[#BFF0E5] transition-colors hover:border-[#3E7A6E] hover:bg-[#1D322E]"
+            >
+              Open a Weave crash report
+            </button>
           </div>
         </div>
 

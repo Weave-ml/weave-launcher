@@ -1,4 +1,5 @@
 mod antimalware;
+mod bridge;
 mod auth;
 mod curseforge;
 mod discord;
@@ -2151,6 +2152,19 @@ async fn ensure_profile(
         &progress,
     )
     .await?;
+
+    // Weave hosts NeoForge; Fabric mods are made runnable by the Connector +
+    // Forgified Fabric API bridge, downloaded unmodified and hash-verified.
+    if profile.loader == "weave" {
+        progress("Installing Fabric compatibility layer");
+        bridge::ensure(
+            &state.http,
+            &mods_dir,
+            &profile.minecraft,
+            &progress,
+        )
+        .await?;
+    }
 
     // A vanilla profile has no loader to put mods into: skip the mod pass (and
     // its network calls) entirely. Any mods listed on the profile are kept so

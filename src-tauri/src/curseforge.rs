@@ -34,7 +34,8 @@ fn loader_type(loader: &str) -> Option<u32> {
         "fabric" => Some(4),
         "quilt" => Some(5),
         "neoforge" => Some(6),
-        "weave" => Some(6),
+        // Weave accepts Fabric and NeoForge files, so do not filter server-side.
+        "weave" => None,
         _ => None,
     }
 }
@@ -275,12 +276,8 @@ fn loader_from_game_versions(versions: &[String]) -> Option<&'static str> {
 }
 
 fn to_version(file: CfFile, mod_id: u64, loader: &str) -> ModVersion {
-    // Weave resolves NeoForge files until its Fabric runtime lands.
-    let loader = if loader.eq_ignore_ascii_case("weave") {
-        "neoforge"
-    } else {
-        loader
-    };
+    let weave = loader.eq_ignore_ascii_case("weave");
+    let loader = if weave { "" } else { loader };
     let sha1 = file
         .hashes
         .iter()
@@ -295,6 +292,7 @@ fn to_version(file: CfFile, mod_id: u64, loader: &str) -> ModVersion {
         .or_else(|| loader_from_game_versions(&file.game_versions))
     {
         Some(name) => vec![name.to_string()],
+        None if weave => vec!["fabric".to_string(), "neoforge".to_string()],
         None if !loader.is_empty() => vec![loader.to_string()],
         None => Vec::new(),
     };

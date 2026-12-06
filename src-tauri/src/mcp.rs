@@ -1450,13 +1450,15 @@ async fn modrinth_project_info(
 }
 
 fn version_supports(version: &modrinth::ModVersion, loader: &str, minecraft: &str) -> bool {
-    // Weave runs NeoForge builds until the Fabric runtime lands.
-    let loader = if loader == "weave" { "neoforge" } else { loader };
+    let weave = loader == "weave";
     let loader_ok = loader == "vanilla"
-        || version
-            .loaders
-            .iter()
-            .any(|value| value.eq_ignore_ascii_case(loader));
+        || version.loaders.iter().any(|value| {
+            if weave {
+                value.eq_ignore_ascii_case("fabric") || value.eq_ignore_ascii_case("neoforge")
+            } else {
+                value.eq_ignore_ascii_case(loader)
+            }
+        });
     let mc_ok = version
         .game_versions
         .iter()

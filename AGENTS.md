@@ -34,11 +34,13 @@ The user's machine is low-spec and freezes under load:
 
 `profile.loader` is one of `vanilla`, `fabric`, `neoforge`, `weave`.
 
-- `weave` installs and launches exactly like `neoforge` for now (Minecraft
-  1.21.1 + NeoForge 21.1.x). `modrinth::effective_loader` and
-  `curseforge::loader_type` map `weave` to NeoForge so mod resolution works.
-- Fabric runtime support is a loader-repo milestone; do not claim Fabric mods run
-  until `weave-runtime` is wired in.
+- `weave` installs and launches like `neoforge` (Minecraft 1.21.1 + NeoForge
+  21.1.x) and `bridge.rs` adds Sinytra Connector + Forgified Fabric API for
+  Fabric mods. Mod resolution accepts both ecosystems: Modrinth facets/versions
+  use `fabric` OR `neoforge`, and CurseForge is not loader-filtered.
+- The bridge is the current compatibility engine, not Weave's own runtime. It is
+  downloaded unmodified and recorded in `weave/bridge.json`; do not describe it
+  as Weave code. Server-side mixed packs are verified; client-side is not.
 
 ## Presets
 

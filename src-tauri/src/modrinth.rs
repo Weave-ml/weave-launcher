@@ -126,13 +126,17 @@ pub struct SearchPage {
     pub limit: u64,
 }
 
-/// Weave profiles install NeoForge artifacts for now; Fabric support is the
-/// loader runtime's job, so filter and resolve against NeoForge builds.
-fn effective_loader(loader: &str) -> &str {
-    if loader.eq_ignore_ascii_case("weave") {
-        "neoforge"
+/// A Weave profile accepts both ecosystems; its Fabric mods are run through the
+/// Connector bridge installed into `mods/`.
+fn is_weave(loader: &str) -> bool {
+    loader.eq_ignore_ascii_case("weave")
+}
+
+fn loader_matches(loader: &str, candidate: &str) -> bool {
+    if is_weave(loader) {
+        candidate.eq_ignore_ascii_case("fabric") || candidate.eq_ignore_ascii_case("neoforge")
     } else {
-        loader
+        candidate.eq_ignore_ascii_case(loader)
     }
 }
 
@@ -144,10 +148,14 @@ pub async fn search_kind(
     offset: u64,
     kind: ContentKind,
 ) -> Result<SearchPage, String> {
-    let loader = effective_loader(loader);
     let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{}", kind.project_type())]];
     if kind == ContentKind::Mod && !loader.is_empty() && loader != "vanilla" {
-        facets.push(vec![format!("categories:{loader}")]);
+        if is_weave(loader) {
+            // Modrinth facets are OR within one inner array.
+            facets.push(vec!["categories:fabric".into(), "categories:neoforge".into()]);
+        } else {
+            facets.push(vec![format!("categories:{loader}")]);
+        }
     }
     if !mc.is_empty() {
         facets.push(vec![format!("versions:{mc}")]);
@@ -338,14 +346,13 @@ fn pick(
     mc: &str,
     kind: ContentKind,
 ) -> Option<RawVersion> {
-    let loader = effective_loader(loader);
     let matching: Vec<RawVersion> = versions
         .into_iter()
         .filter(|v| {
             let loader_ok = kind != ContentKind::Mod
                 || loader.is_empty()
                 || loader == "vanilla"
-                || v.loaders.iter().any(|l| l.eq_ignore_ascii_case(loader));
+                || v.loaders.iter().any(|l| loader_matches(loader, l));
             let mc_ok = mc.is_empty() || v.game_versions.iter().any(|g| g == mc);
             loader_ok && mc_ok
         })
@@ -426,7 +433,6 @@ pub async fn versions_for_kind(
     mc: &str,
     kind: ContentKind,
 ) -> Result<Vec<ModVersion>, String> {
-    let loader = effective_loader(loader);
     // Resource packs and shaders have no meaningful loader facet: a Fabric
     // profile still loads a plain pack, and shaders may target Iris or OptiFine.
     let mut url = format!(
@@ -436,7 +442,14 @@ pub async fn versions_for_kind(
     if kind == ContentKind::Mod {
         url.push_str(&format!(
             "&loaders={}",
-            urlencode(&serde_json::to_string(&[loader]).unwrap_or_else(|_| "[]".into()))
+            urlencode(
+                &serde_json::to_string(&if is_weave(loader) {
+                    vec!["fabric", "neoforge"]
+                } else {
+                    vec![loader]
+                })
+                .unwrap_or_else(|_| "[]".into()),
+            )
         ));
     }
     let raw: Vec<RawVersion> = http
