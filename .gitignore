@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-server/
+.weave/
+*.log
+.DS_Store
+.vite/
+coverage/
