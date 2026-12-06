@@ -1,579 +1,459 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { JobSnapshot, LauncherState, ModScan, Settings } from "../shared/types";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileArchive,
+  Info,
+  PackageOpen,
+  ShieldAlert,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AccountModal } from "./components/AccountModal";
+import { AppShell } from "./components/AppShell";
+import { CrashDialog } from "./components/CrashDialog";
+import { PreflightDialog } from "./components/PreflightDialog";
+import { Spinner } from "./components/ui";
 import { api } from "./api";
+import { popPresence, pushPresence, setBasePresence } from "./lib/presence";
+import { describeProfile } from "./lib/profileLabel";
+import { HostingPage } from "./pages/HostingPage";
+import { ModsPage } from "./pages/ModsPage";
+import { PlayPage } from "./pages/PlayPage";
+import { PresetsPage } from "./pages/PresetsPage";
+import { ProfileDetailPage } from "./pages/ProfileDetailPage";
+import { ProfilesPage } from "./pages/ProfilesPage";
+import { ServersPage } from "./pages/ServersPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { SkinsPage } from "./pages/SkinsPage";
+import { StatsPage } from "./pages/StatsPage";
+import { useLauncher } from "./store";
+import type {
+  CrashInfo,
+  InstallProgress,
+  PreflightEvent,
+  PreflightReport,
+} from "./types";
 
-type View = "play" | "mods" | "settings";
-
-const ECOSYSTEM_LABEL: Record<string, string> = {
-  Fabric: "fabric",
-  NeoForge: "neoforge",
-  Weave: "weave",
-  Unknown: "unknown",
-};
-
-function gigabytes(megabytes: number): string {
-  return `${(megabytes / 1024).toFixed(megabytes % 1024 === 0 ? 0 : 1)} GB`;
+/** Stable identity of the set of problems, independent of their order. */
+function preflightSignature(report: PreflightReport): string {
+  return [...report.issues]
+    .map((issue) => `${issue.severity}:${issue.id}`)
+    .sort()
+    .join("|");
 }
 
-function Icon({ name }: { name: "play" | "grid" | "sliders" | "refresh" | "alert" | "check" | "github" }) {
-  const paths: Record<string, React.ReactNode> = {
-    play: <path d="M8 5.5v13l11-6.5-11-6.5Z" />,
-    grid: (
-      <>
-        <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" />
-        <rect x="13.5" y="3.5" width="7" height="7" rx="1.6" />
-        <rect x="3.5" y="13.5" width="7" height="7" rx="1.6" />
-        <rect x="13.5" y="13.5" width="7" height="7" rx="1.6" />
-      </>
-    ),
-    sliders: (
-      <>
-        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
-        <circle cx="15" cy="7" r="2.2" />
-        <circle cx="9" cy="17" r="2.2" />
-      </>
-    ),
-    refresh: <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4" />,
-    alert: (
-      <>
-        <path d="M12 3.5 21 20H3L12 3.5Z" />
-        <path d="M12 9v5M12 17.2v.1" />
-      </>
-    ),
-    check: <path d="m4.5 12.5 5 5 10-11" />,
-    github: <path d="M12 2.6a9.4 9.4 0 0 0-3 18.3c.5.1.7-.2.7-.5v-1.7c-2.6.6-3.2-1.2-3.2-1.2-.4-1.1-1-1.4-1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.8.8.1-.6.4-1.1.7-1.4-2.1-.2-4.3-1-4.3-4.6 0-1 .4-1.9 1-2.5-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.7 1a9 9 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.7.6.6 1 1.5 1 2.5 0 3.6-2.2 4.4-4.3 4.6.4.4.7 1 .7 2v3c0 .3.2.6.7.5A9.4 9.4 0 0 0 12 2.6Z" />,
-  };
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="icon">
-      {paths[name]}
-    </svg>
-  );
-}
-
-function BrandMark({ image }: { image: boolean }) {
-  if (image) {
-    return <img className="brand-image" src="/branding/icon.png" alt="" />;
-  }
-  return (
-    <svg className="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
-      <defs>
-        <linearGradient id="weaveA" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#a78bfa" />
-          <stop offset="1" stopColor="#22d3ee" />
-        </linearGradient>
-      </defs>
-      <path d="M8 30c6-14 12-18 18-18s10 6 14 12" stroke="url(#weaveA)" strokeWidth="4" fill="none" strokeLinecap="round" />
-      <path d="M8 18c6 14 12 18 18 18s10-6 14-12" stroke="url(#weaveA)" strokeWidth="4" fill="none" strokeLinecap="round" opacity=".55" />
-      <circle cx="24" cy="24" r="3.6" fill="#0b0b12" stroke="url(#weaveA)" strokeWidth="2.4" />
-    </svg>
-  );
-}
-
-function Badge({ kind, children }: { kind: string; children: React.ReactNode }) {
-  return <span className={`badge badge-${kind}`}>{children}</span>;
-}
-
-function LogPanel({ job, logRef }: { job: JobSnapshot | null; logRef: React.RefObject<HTMLDivElement | null> }) {
-  if (!job || (job.log.length === 0 && !job.running)) return null;
-  return (
-    <section className="panel log-panel">
-      <header className="panel-header">
-        <div>
-          <h2>{job.running ? "Working" : job.error ? "Failed" : "Activity"}</h2>
-          <p>{job.step || "Idle"}</p>
-        </div>
-        <span className={`status-dot ${job.running ? "is-busy" : job.error ? "is-error" : "is-ok"}`} />
-      </header>
-      <div className="progress-track">
-        <div className={`progress-fill ${job.error ? "is-error" : ""}`} style={{ width: `${job.progress}%` }} />
-      </div>
-      <div className="log" ref={logRef}>
-        {job.log.map((line, index) => (
-          <div
-            key={`${index}-${line.slice(0, 12)}`}
-            className={
-              line.startsWith("ERROR")
-                ? "log-line log-error"
-                : line.startsWith("→")
-                  ? "log-line log-step"
-                  : "log-line"
-            }
-          >
-            {line}
-          </div>
-        ))}
-      </div>
-      {job.error ? <div className="alert alert-error">{job.error}</div> : null}
-    </section>
-  );
-}
+export type Page =
+  | "play"
+  | "profiles"
+  | "profile"
+  | "presets"
+  | "mods"
+  | "skins"
+  | "servers"
+  | "stats"
+  | "hosting"
+  | "settings";
 
 export default function App() {
-  const [state, setState] = useState<LauncherState | null>(null);
-  const [job, setJob] = useState<JobSnapshot | null>(null);
-  const [mods, setMods] = useState<ModScan | null>(null);
-  const [view, setView] = useState<View>("play");
-  const [connectionError, setConnectionError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState<Settings | null>(null);
-  const [saved, setSaved] = useState(false);
-  const logRef = useRef<HTMLDivElement | null>(null);
+  const ready = useLauncher((s) => s.ready);
+  const fatal = useLauncher((s) => s.fatal);
+  const toasts = useLauncher((s) => s.toasts);
+  const dismissToast = useLauncher((s) => s.dismissToast);
+  const refresh = useLauncher((s) => s.refresh);
+  const setProgress = useLauncher((s) => s.setProgress);
+  const toast = useLauncher((s) => s.toast);
+  const markCrashed = useLauncher((s) => s.markCrashed);
+  const clearCrashed = useLauncher((s) => s.clearCrashed);
+  // A stable string: bootstrap returns new arrays every refresh, and this App
+  // re-renders every page. Presence needs the names, not the identities.
+  const presenceSignature = useLauncher((s) =>
+    [
+      s.profiles.map((profile) => `${profile.id}:${profile.name}:${profile.loader}:${profile.minecraft}`).join(","),
+      s.presets.length,
+      s.accounts.map((account) => account.name).join(","),
+      s.activeAccount ?? "",
+      s.servers.length,
+    ].join("|"),
+  );
 
-  const refresh = useCallback(async () => {
-    try {
-      const [nextState, nextJob] = await Promise.all([api.state(), api.job()]);
-      setState(nextState);
-      setJob(nextJob.job);
-      setConnectionError(null);
-      setDraft((current) => current ?? nextState.settings);
-    } catch (error) {
-      setConnectionError((error as Error).message);
+  const [page, setPage] = useState<Page>("play");
+  const pageRef = useRef<Page>("play");
+  pageRef.current = page;
+  const skinReturn = useRef<Page>("play");
+  // Skins returns where it was opened from, like nrc's pop().
+  const navigate = (next: Page) => {
+    if (next === "skins" && page !== "skins") skinReturn.current = page;
+    setPage(next);
+  };
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [crash, setCrash] = useState<CrashInfo | null>(null);
+  const [preflight, setPreflight] = useState<PreflightEvent | null>(null);
+  const [preflightNotice, setPreflightNotice] = useState<PreflightEvent | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  // Discord follows the page; dialogs and pages refine this with usePresence.
+  useEffect(() => {
+    const { profiles, presets, accounts, servers, activeAccount } = useLauncher.getState();
+    const profile = profiles.find((item) => item.id === profileId);
+    const account = accounts.find((item) => item.id === activeAccount) ?? accounts[0];
+    switch (page) {
+      case "play":
+        setBasePresence("In the launcher", "Ready to play");
+        break;
+      case "profiles":
+        setBasePresence(
+          "Browsing profiles",
+          `${profiles.length} profile${profiles.length === 1 ? "" : "s"}`,
+        );
+        break;
+      case "profile":
+        setBasePresence(
+          "Looking at a profile",
+          profile ? describeProfile(profile) : "",
+        );
+        break;
+      case "presets":
+        setBasePresence(
+          "Browsing presets",
+          `${presets.length} modpack${presets.length === 1 ? "" : "s"}`,
+        );
+        break;
+      case "mods":
+        setBasePresence("Browsing mods", "Discovering new mods");
+        break;
+      case "skins":
+        setBasePresence("Changing a skin", account ? account.name : "No account yet");
+        break;
+      case "servers":
+        setBasePresence("Browsing servers", `${servers.length} saved`);
+        break;
+      case "stats":
+        setBasePresence("Checking stats", "Playtime and sessions");
+        break;
+      case "hosting":
+        setBasePresence("Opening a hosting panel", "Aternos or exaroton");
+        break;
+      case "settings":
+        setBasePresence("In settings", "Launcher preferences");
+        break;
     }
-  }, []);
+  }, [page, profileId, presenceSignature]);
 
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => void refresh(), 1200);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    const unlisteners: Array<() => void> = [];
+    void listen<InstallProgress>("install-progress", (event) => {
+      setProgress(event.payload);
+      // Manual installs and launch preparation both stream progress; a running
+      // game overrides this in the backend.
+      if (event.payload.done) popPresence("install");
+      else pushPresence("install", "Installing a profile", event.payload.message);
+    }).then((un) => unlisteners.push(un));
+    void listen<{
+      profileId: string;
+      runId?: string;
+      name?: string;
+      code: number | null;
+      stopped?: boolean;
+    }>("game-exited", (event) => {
+      const { profileId: endedProfile, runId, name, code, stopped } = event.payload;
+      void refresh();
+      if (stopped) {
+        clearCrashed(endedProfile);
+        toast("Game stopped", "info");
+        return;
+      }
+      if (code === 0) {
+        clearCrashed(endedProfile);
+        toast("Game closed", "info");
+        return;
+      }
+      markCrashed(endedProfile, code);
+      // The backend waits for the log pumps; this extra beat covers slower
+      // disks before the dialog reads the crash report.
+      window.setTimeout(() => {
+        void api
+          .crashInfo(endedProfile, runId)
+          .then((info) => setCrash({ ...info, code }))
+          .catch(() =>
+            setCrash({
+              profileId: endedProfile,
+              runId: runId ?? null,
+              name: name ?? "Minecraft",
+              code,
+              reason: "Minecraft exited unexpectedly",
+              details: [],
+              logTail: "",
+              logFile: null,
+              crashReport: null,
+            }),
+          );
+      }, 400);
+    }).then((un) => unlisteners.push(un));
+    // The launch is never blocked by the compatibility check. A compact notice
+    // offers the full report; ignoring it stores the error count on the profile.
+    void listen<PreflightEvent>("preflight-issues", (event) => {
+      const profile = useLauncher
+        .getState()
+        .profiles.find((item) => item.id === event.payload.profileId);
+      if (
+        profile &&
+        profile.ignoredPreflightSignature === preflightSignature(event.payload.report)
+      ) {
+        return;
+      }
+      setPreflightNotice(event.payload);
+    }).then((un) => unlisteners.push(un));
+    void listen("state-changed", () => void refresh()).then((un) => unlisteners.push(un));
+    void listen("packs-changed", () => void refresh()).then((un) => unlisteners.push(un));
 
-  useEffect(() => {
-    if (view !== "mods") return;
-    void api.mods().then(setMods).catch((error: Error) => setActionError(error.message));
-  }, [view, job?.running]);
+    // File drops are delivered by the webview, not the DOM. Every supported
+    // file type goes through the same importer as the picker buttons.
+    let dropListener: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent(async (event) => {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          setDragging(true);
+          return;
+        }
+        if (event.payload.type === "leave") {
+          setDragging(false);
+          return;
+        }
+        if (event.payload.type !== "drop") return;
+        setDragging(false);
+        const paths = event.payload.paths ?? [];
+        if (paths.length > 0) {
+          pushPresence(
+            "drop",
+            "Importing files",
+            `${paths.length} dropped file${paths.length === 1 ? "" : "s"}`,
+          );
+        }
+        const target = useLauncher.getState();
+        const activeId = target.activeProfile ?? target.profiles[0]?.id;
+        const active = target.profiles.find((profile) => profile.id === activeId);
+        let importedProfiles = 0;
+        let importedPresets = 0;
+        let importedMods = 0;
+        let importedResources = 0;
+        const errors: string[] = [];
+        for (const path of paths) {
+          const lower = path.toLowerCase();
+          const pack = [".mrpack", ".noriskpack", ".weave", ".weavepack"].some(
+            (extension) => lower.endsWith(extension),
+          );
+          try {
+            if (lower.endsWith(".png")) {
+              useLauncher.getState().setPendingSkin(path);
+              skinReturn.current = pageRef.current;
+              setPage("skins");
+            } else if (lower.endsWith(".json")) {
+              await api.importPreset(path);
+              importedPresets += 1;
+            } else if (pack) {
+              await api.importPack(path);
+              importedProfiles += 1;
+            } else if (lower.endsWith(".jar") || lower.endsWith(".jar.disabled")) {
+              if (!active) throw new Error("Create a profile before dropping mods");
+              await api.importLocalMods(active.id, [path]);
+              importedMods += 1;
+            } else if (lower.endsWith(".zip")) {
+              // A zip may be a resource pack, a shader pack or a modpack. Try
+              // the pack parser first, then the pack file rules.
+              try {
+                await api.importPack(path);
+                importedProfiles += 1;
+              } catch {
+                if (!active) throw new Error("Create a profile before dropping resource packs");
+                await api.importResource(active.id, path);
+                importedResources += 1;
+              }
+            } else {
+              errors.push(`${path.split(/[\\/]/).pop()}: unsupported file`);
+            }
+          } catch (error) {
+            errors.push(String(error));
+          }
+        }
+        popPresence("drop");
+        await refresh();
+        if (importedProfiles > 0) {
+          toast(
+            `${importedProfiles} profile${importedProfiles === 1 ? "" : "s"} imported`,
+            "success",
+          );
+          setPage("profiles");
+        }
+        if (importedPresets > 0) {
+          toast(
+            `${importedPresets} preset${importedPresets === 1 ? "" : "s"} imported`,
+            "success",
+          );
+          setPage("presets");
+        }
+        if (importedMods > 0) toast(`${importedMods} mod${importedMods === 1 ? "" : "s"} added`, "success");
+        if (importedResources > 0) toast(`${importedResources} pack${importedResources === 1 ? "" : "s"} added`, "success");
+        for (const error of errors) toast(error, "error");
+      })
+      .then((un) => {
+        dropListener = un;
+      })
+      .catch(() => undefined);
 
-  useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [job?.log.length]);
+    return () => {
+      unlisteners.forEach((un) => un());
+      dropListener?.();
+    };
+  }, [refresh, setProgress, toast, markCrashed, clearCrashed]);
 
-  const installed = state?.instance.installed ?? false;
-  const running = job?.running ?? false;
-  const maxMemory = useMemo(() => {
-    if (!state) return 8192;
-    return Math.min(8192, Math.max(1024, Math.floor(state.system.totalMemoryMb / 2)));
-  }, [state]);
+  function openProfile(id: string) {
+    setProfileId(id);
+    setPage("profile");
+  }
 
-  const startInstall = async () => {
-    if (!state || !draft) return;
-    setBusy(true);
-    setActionError(null);
-    try {
-      await api.install({
-        mcVersion: draft.mcVersion,
-        neoForgeVersion: draft.neoForgeVersion,
-        downloadAssets: draft.downloadAssets,
-      });
-      setView("play");
-    } catch (error) {
-      setActionError((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const startLaunch = async () => {
-    setBusy(true);
-    setActionError(null);
-    try {
-      await api.launch();
-    } catch (error) {
-      setActionError((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const save = async () => {
-    if (!draft) return;
-    setBusy(true);
-    setActionError(null);
-    try {
-      const next = await api.saveSettings(draft);
-      setDraft(next);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 1800);
-    } catch (error) {
-      setActionError((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggle = async (file: string) => {
-    try {
-      await api.toggleMod(file);
-      setMods(await api.mods());
-    } catch (error) {
-      setActionError((error as Error).message);
-    }
-  };
-
-  const fabricCount = mods?.mods.filter((mod) => mod.enabled && mod.ecosystem === "Fabric").length ?? 0;
-  const neoCount = mods?.mods.filter((mod) => mod.enabled && mod.ecosystem === "NeoForge").length ?? 0;
-  const weaveCount = mods?.mods.filter((mod) => mod.enabled && mod.ecosystem === "Weave").length ?? 0;
+  if (!ready) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-window">
+        <Spinner size={22} />
+      </div>
+    );
+  }
 
   return (
-    <div className="app">
-      <aside className="sidebar">
-        <div className="brand">
-          <BrandMark image={state?.branding.icon ?? false} />
-          <div>
-            <div className="brand-name">Weave</div>
-            <div className="brand-tag">one loader, two ecosystems</div>
+    <AppShell
+      page={page}
+      onNavigate={navigate}
+      onOpenAccount={() => setAccountOpen(true)}
+      onOpenInstances={() =>
+        void api.openInstancesWindow().catch((error) => toast(String(error), "error"))
+      }
+    >
+      <div key={page} className="animate-page h-full overflow-y-auto">
+        {fatal && (
+          <div className="mx-6 mt-5 flex items-start gap-2 rounded-lg border border-[#5A1F22] bg-[#2B1517] px-3 py-2.5 text-[12px] text-[#FF8F88]">
+            <AlertCircle size={15} className="mt-0.5 flex-none" />
+            <span>Launcher state could not be loaded: {fatal}</span>
+          </div>
+        )}
+
+        {page === "play" && (
+          <PlayPage
+            onOpenProfile={openProfile}
+            onOpenAccount={() => setAccountOpen(true)}
+            onNavigate={navigate}
+          />
+        )}
+        {page === "profiles" && <ProfilesPage onOpenProfile={openProfile} />}
+        {page === "profile" && profileId && (
+          <ProfileDetailPage
+            profileId={profileId}
+            onBack={() => setPage("profiles")}
+            onOpenPresets={() => setPage("presets")}
+          />
+        )}
+        {page === "presets" && <PresetsPage onOpenProfile={openProfile} />}
+        {page === "mods" && <ModsPage />}
+        {page === "skins" && (
+          <SkinsPage
+            onOpenAccount={() => setAccountOpen(true)}
+            onDone={() => setPage(skinReturn.current)}
+          />
+        )}
+        {page === "servers" && <ServersPage onOpenProfile={openProfile} />}
+        {page === "stats" && <StatsPage />}
+        {page === "hosting" && <HostingPage />}
+        {page === "settings" && <SettingsPage />}
+      </div>
+
+      {preflightNotice && (
+        <div className="fixed left-1/2 top-[92px] z-[68] w-[min(540px,calc(100vw-32px))] -translate-x-1/2 animate-pop rounded-xl border border-[#5A3B1F] bg-[#201A11] px-4 py-3 shadow-[0_18px_50px_rgba(0,0,0,0.55)]">
+          <div className="flex items-center gap-3">
+            <ShieldAlert size={18} className="flex-none text-gold" />
+            <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-[#F0D6AE]">
+              {preflightNotice.report.errors} error
+              {preflightNotice.report.errors === 1 ? "" : "s"}{" "}
+              {preflightNotice.report.errors === 1 ? "has" : "have"} been found in this
+              profile
+            </p>
+            <button
+              onClick={() => {
+                setPreflight(preflightNotice);
+                setPreflightNotice(null);
+              }}
+              className="flex-none rounded-md border border-[#6A4A25] px-2.5 py-1.5 text-[11px] text-[#F0D6AE] transition-colors hover:bg-[#2C2214]"
+            >
+              Review fixes
+            </button>
+            <button
+              onClick={() => {
+                const notice = preflightNotice;
+                setPreflightNotice(null);
+                void api
+                  .ignorePreflight(
+                    notice.profileId,
+                    notice.report.errors,
+                    preflightSignature(notice.report),
+                  )
+                  .then(() => {
+                    void refresh();
+                    toast("Warning ignored — manage it in the profile settings", "info");
+                  })
+                  .catch((error) => toast(String(error), "error"));
+              }}
+              className="flex-none rounded-md bg-[#F0D6AE] px-2.5 py-1.5 text-[11px] font-medium text-[#231A0D] transition-colors hover:bg-[#FFE3BB]"
+            >
+              Ignore
+            </button>
           </div>
         </div>
+      )}
 
-        <nav className="nav">
-          <button className={view === "play" ? "nav-item is-active" : "nav-item"} onClick={() => setView("play")}>
-            <Icon name="play" /> Play
-          </button>
-          <button className={view === "mods" ? "nav-item is-active" : "nav-item"} onClick={() => setView("mods")}>
-            <Icon name="grid" /> Mods
-            {state ? <span className="nav-count">{state.instance.modsCount}</span> : null}
-          </button>
-          <button className={view === "settings" ? "nav-item is-active" : "nav-item"} onClick={() => setView("settings")}>
-            <Icon name="sliders" /> Settings
-          </button>
-        </nav>
+      <AccountModal open={accountOpen} onClose={() => setAccountOpen(false)} />
+      <CrashDialog info={crash} onClose={() => setCrash(null)} />
+      <PreflightDialog
+        info={preflight}
+        onClose={() => setPreflight(null)}
+        onRefresh={refresh}
+      />
 
-        <div className="sidebar-card">
-          <div className="sidebar-card-title">Fabric runtime</div>
-          <div className="sidebar-card-body">
-            Milestone <strong>M2</strong>. Fabric jars are detected and listed, not loaded yet.
-          </div>
-        </div>
-
-        <div className="sidebar-foot">
-          <span>launcher 0.1.0</span>
-          <a href="https://github.com/Weave-ml/weave-loader" target="_blank" rel="noreferrer" aria-label="GitHub">
-            <Icon name="github" />
-          </a>
-        </div>
-      </aside>
-
-      <main className="main">
-        <header className="topbar">
-          <div>
-            <h1>{view === "play" ? "Play" : view === "mods" ? "Mods" : "Settings"}</h1>
-            <p className="muted">
-              {view === "play"
-                ? "Install once, then play with both ecosystems in one instance."
-                : view === "mods"
-                  ? "Everything currently in this instance's mods folder."
-                  : "Tune the instance for your machine."}
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-8 backdrop-blur-[2px]">
+          <div className="w-full max-w-[560px] rounded-2xl border-2 border-dashed border-accent/70 bg-[#101A20]/95 px-8 py-12 text-center shadow-2xl">
+            <div className="mb-3 flex justify-center gap-2 text-accent">
+              <PackageOpen size={28} />
+              <FileArchive size={28} />
+            </div>
+            <p className="text-[18px] font-medium text-ink">Drop it here</p>
+            <p className="mx-auto mt-1 max-w-[380px] text-[12px] leading-relaxed text-dim">
+              Profiles and modpacks import as new profiles. Jars go into the active
+              profile. Resource packs, shader packs and presets are detected automatically.
+              A PNG opens the skin preview.
             </p>
           </div>
-          <div className="account">
-            <span className="account-avatar">{(state?.settings.account.name ?? "P").slice(0, 1).toUpperCase()}</span>
-            <div>
-              <div className="account-name">{state?.settings.account.name ?? "Player"}</div>
-              <div className="account-kind">{state?.settings.account.type === "offline" ? "offline profile" : "Microsoft"}</div>
-            </div>
-          </div>
-        </header>
+        </div>
+      )}
 
-        {connectionError ? (
-          <div className="alert alert-error">Launcher server unreachable: {connectionError}</div>
-        ) : null}
-        {actionError ? <div className="alert alert-error">{actionError}</div> : null}
-
-        {view === "play" ? (
-          <>
-            <section className="hero">
-              <div className="hero-glow" />
-              <div className="hero-body">
-                <div className="eyebrow">Weave instance</div>
-                <div className="hero-title">
-                  <span className="hero-version">{state?.settings.mcVersion ?? "1.21.1"}</span>
-                  <span className={installed ? "pill pill-ok" : "pill"}>{installed ? "Installed" : "Not installed"}</span>
-                </div>
-                <div className="badges">
-                  <Badge kind="mc">Minecraft {state?.settings.mcVersion ?? "1.21.1"}</Badge>
-                  <Badge kind="neoforge">NeoForge {state?.settings.neoForgeVersion ?? "21.1.268"}</Badge>
-                  <Badge kind="weave">Weave 0.1.0</Badge>
-                </div>
-                <p className="hero-copy">
-                  {installed
-                    ? `${state?.instance.modsCount ?? 0} mods in this instance. NeoForge mods run natively; Fabric support is the next milestone.`
-                    : "Weave installs Minecraft, NeoForge and its own runtime into one instance. It downloads about 200 MB the first time."}
-                </p>
-                <div className="hero-actions">
-                  <button
-                    className="button button-primary"
-                    disabled={busy || running || !installed || !state?.system.javaOk}
-                    onClick={() => void startLaunch()}
-                  >
-                    <Icon name="play" /> Play
-                  </button>
-                  <button className="button button-ghost" disabled={busy || running} onClick={() => void startInstall()}>
-                    {installed ? "Reinstall / repair" : "Install instance"}
-                  </button>
-                </div>
-                {!state?.system.javaOk ? (
-                  <p className="hint hint-warn">
-                    Java 21 was not found. Set the Java path in Settings before installing or playing.
-                  </p>
-                ) : null}
-              </div>
-              <div className="hero-stats">
-                <div className="stat">
-                  <span className="stat-value">{state?.instance.modsCount ?? 0}</span>
-                  <span className="stat-label">mods</span>
-                </div>
-                <div className="stat">
-                  <span className="stat-value">{gigabytes(state?.settings.memoryMb ?? 2048)}</span>
-                  <span className="stat-label">heap</span>
-                </div>
-                <div className="stat">
-                  <span className="stat-value">{state ? gigabytes(state.system.totalMemoryMb) : "—"}</span>
-                  <span className="stat-label">system RAM</span>
-                </div>
-                <div className="stat">
-                  <span className="stat-value">{state?.system.javaVersion ?? "—"}</span>
-                  <span className="stat-label">Java</span>
-                </div>
-              </div>
-            </section>
-
-            <div className="grid-two">
-              <section className="panel">
-                <header className="panel-header">
-                  <div>
-                    <h2>Instance</h2>
-                    <p>{state?.instance.directory ?? "~/.weave/instances/main"}</p>
-                  </div>
-                </header>
-                <dl className="kv">
-                  <div><dt>main class</dt><dd>{state?.instance.profileMainClass ?? "not installed"}</dd></div>
-                  <div><dt>minecraft</dt><dd>{state?.instance.minecraftVersion ?? state?.settings.mcVersion ?? "—"}</dd></div>
-                  <div><dt>neoforge</dt><dd>{state?.instance.neoForgeVersion ?? state?.settings.neoForgeVersion ?? "—"}</dd></div>
-                  <div><dt>java</dt><dd>{state?.system.javaPath ?? "not found"}</dd></div>
-                </dl>
-              </section>
-
-              <section className="panel">
-                <header className="panel-header">
-                  <div>
-                    <h2>Ecosystems</h2>
-                    <p>What this instance can run today</p>
-                  </div>
-                </header>
-                <div className="eco-row">
-                  <Badge kind="neoforge">NeoForge</Badge>
-                  <span className="eco-note">native · works</span>
-                </div>
-                <div className="eco-row">
-                  <Badge kind="weave">Weave</Badge>
-                  <span className="eco-note">native API · M1</span>
-                </div>
-                <div className="eco-row">
-                  <Badge kind="fabric">Fabric</Badge>
-                  <span className="eco-note">runtime in development · M2</span>
-                </div>
-              </section>
-            </div>
-
-            <LogPanel job={job} logRef={logRef} />
-          </>
-        ) : null}
-
-        {view === "mods" ? (
-          <>
-            <section className="panel mods-toolbar">
-              <div>
-                <h2>Mods</h2>
-                <p className="muted mono">{mods?.directory ?? "mods folder"}</p>
-              </div>
-              <button className="button button-ghost" onClick={() => void api.mods().then(setMods)}>
-                <Icon name="refresh" /> Refresh
-              </button>
-            </section>
-
-            {mods && mods.issues.length > 0 ? (
-              <section className="issues">
-                {mods.issues.map((issue, index) => (
-                  <div key={`${issue.severity}-${index}`} className={`issue issue-${issue.severity}`}>
-                    <Icon name={issue.severity === "error" ? "alert" : "check"} />
-                    <span>{issue.message}</span>
-                  </div>
-                ))}
-              </section>
-            ) : null}
-
-            {mods && mods.mods.length === 0 ? (
-              <section className="panel empty">
-                <h2>No mods yet</h2>
-                <p>Drop Fabric or NeoForge jars into the mods folder and press Refresh. Weave reads both manifest formats.</p>
-                <code className="mono">{mods.directory}</code>
-              </section>
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[320px] flex-col gap-2">
+        {toasts.map((item) => (
+          <button
+            key={item.id}
+            onClick={() => dismissToast(item.id)}
+            className="animate-slide-up pointer-events-auto flex items-start gap-2 rounded-lg border border-[#2F313B] bg-[#1A1B21] px-3 py-2.5 text-left text-[12px] text-soft shadow-xl"
+          >
+            {item.kind === "error" ? (
+              <AlertCircle size={14} className="mt-0.5 flex-none text-[#FF8F88]" />
+            ) : item.kind === "success" ? (
+              <CheckCircle2 size={14} className="mt-0.5 flex-none text-good" />
             ) : (
-              <section className="panel table-panel">
-                <table className="mods-table">
-                  <thead>
-                    <tr>
-                      <th>Mod</th>
-                      <th>Version</th>
-                      <th>Loader</th>
-                      <th>Side</th>
-                      <th>Status</th>
-                      <th aria-label="toggle" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {mods?.mods.map((mod) => (
-                      <tr key={mod.file} className={mod.enabled ? "" : "is-disabled"}>
-                        <td>
-                          <div className="mod-name">{mod.name}</div>
-                          <div className="mod-id mono">{mod.id}</div>
-                        </td>
-                        <td className="mono">{mod.version}</td>
-                        <td><Badge kind={ECOSYSTEM_LABEL[mod.ecosystem]}>{mod.ecosystem}</Badge></td>
-                        <td className="mono muted">{mod.environment}</td>
-                        <td>
-                          {mod.problems.length > 0 ? (
-                            <span className="mod-problem">{mod.problems.join(", ")}</span>
-                          ) : mod.enabled ? (
-                            <span className="mod-ok">ready</span>
-                          ) : (
-                            <span className="muted">disabled</span>
-                          )}
-                        </td>
-                        <td>
-                          <button
-                            className={mod.enabled ? "switch is-on" : "switch"}
-                            aria-label={`${mod.enabled ? "Disable" : "Enable"} ${mod.name}`}
-                            onClick={() => void toggle(mod.file)}
-                          >
-                            <span />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {mods ? (
-                  <footer className="table-foot">
-                    <span>{fabricCount} Fabric</span>
-                    <span>{neoCount} NeoForge</span>
-                    <span>{weaveCount} Weave</span>
-                  </footer>
-                ) : null}
-              </section>
+              <Info size={14} className="mt-0.5 flex-none text-accent" />
             )}
-          </>
-        ) : null}
-
-        {view === "settings" && draft ? (
-          <div className="grid-two settings-grid">
-            <section className="panel">
-              <header className="panel-header">
-                <div>
-                  <h2>Performance</h2>
-                  <p>Your machine has {gigabytes(state?.system.totalMemoryMb ?? 0)} RAM.</p>
-                </div>
-              </header>
-
-              <label className="field">
-                <span className="field-label">
-                  Minecraft heap <strong>{gigabytes(draft.memoryMb)}</strong>
-                </span>
-                <input
-                  type="range"
-                  min={1024}
-                  max={maxMemory}
-                  step={256}
-                  value={draft.memoryMb}
-                  onChange={(event) => setDraft({ ...draft, memoryMb: Number(event.target.value) })}
-                />
-                <span className="field-hint">
-                  Keep this at 2–4 GB unless you know the pack needs more. Weave never offers more than half of system RAM.
-                </span>
-              </label>
-
-              <label className="field">
-                <span className="field-label">Java path</span>
-                <input
-                  value={draft.javaPath}
-                  placeholder={state?.system.javaPath ?? "/usr/bin/java"}
-                  onChange={(event) => setDraft({ ...draft, javaPath: event.target.value })}
-                  spellCheck={false}
-                />
-                <span className="field-hint">Java 21 or newer. Leave empty to use JAVA_HOME or PATH.</span>
-              </label>
-
-              <label className="field">
-                <span className="field-label">Offline account name</span>
-                <input
-                  value={draft.account.name}
-                  onChange={(event) => setDraft({ ...draft, account: { ...draft.account, name: event.target.value } })}
-                />
-                <span className="field-hint">Microsoft sign-in requires Mojang app approval; see the launcher docs.</span>
-              </label>
-            </section>
-
-            <section className="panel">
-              <header className="panel-header">
-                <div>
-                  <h2>Instance versions</h2>
-                  <p>Pinned for reproducibility.</p>
-                </div>
-              </header>
-
-              <label className="field">
-                <span className="field-label">Minecraft</span>
-                <input value={draft.mcVersion} onChange={(event) => setDraft({ ...draft, mcVersion: event.target.value })} />
-              </label>
-
-              <label className="field">
-                <span className="field-label">NeoForge</span>
-                <input
-                  value={draft.neoForgeVersion}
-                  onChange={(event) => setDraft({ ...draft, neoForgeVersion: event.target.value })}
-                />
-                <span className="field-hint">Use "latest" or a build for the selected Minecraft version.</span>
-              </label>
-
-              <label className="toggle-row">
-                <span>
-                  <span className="field-label">Download assets</span>
-                  <span className="field-hint">Sounds and languages (~600 MB). Turn off for a bare test install.</span>
-                </span>
-                <button
-                  className={draft.downloadAssets ? "switch is-on" : "switch"}
-                  onClick={() => setDraft({ ...draft, downloadAssets: !draft.downloadAssets })}
-                  aria-label="Toggle asset downloads"
-                >
-                  <span />
-                </button>
-              </label>
-
-              <div className="settings-actions">
-                <button className="button button-primary" disabled={busy} onClick={() => void save()}>
-                  {saved ? "Saved" : "Save settings"}
-                </button>
-                {saved ? <span className="saved"><Icon name="check" /> applied</span> : null}
-              </div>
-            </section>
-
-            <section className="panel settings-wide">
-              <header className="panel-header">
-                <div>
-                  <h2>System</h2>
-                  <p>Reported by the launcher server.</p>
-                </div>
-              </header>
-              <dl className="kv kv-inline">
-                <div><dt>platform</dt><dd>{state?.system.platform}</dd></div>
-                <div><dt>arch</dt><dd>{state?.system.arch}</dd></div>
-                <div><dt>cpus</dt><dd>{state?.system.cpus}</dd></div>
-                <div><dt>free RAM</dt><dd>{gigabytes(state?.system.freeMemoryMb ?? 0)}</dd></div>
-                <div><dt>data dir</dt><dd>{state?.instance.directory.replace(/\/instances\/[^/]+$/, "")}</dd></div>
-              </dl>
-            </section>
-          </div>
-        ) : null}
-      </main>
-    </div>
+            <span className="leading-relaxed">{item.message}</span>
+          </button>
+        ))}
+      </div>
+    </AppShell>
   );
 }

@@ -1,91 +1,71 @@
 # Weave Launcher
 
-The official launcher for [Weave](https://github.com/Weave-ml/weave-loader).
+The official desktop launcher for [Weave](https://github.com/Weave-ml/weave-loader),
+a Minecraft mod loader that runs Fabric and NeoForge mods on one NeoForge host.
+Built with Tauri 2 (Rust) and React 18 + Vite + Tailwind.
 
-Weave runs Fabric and NeoForge mods in one Minecraft instance. This launcher
-installs that instance, keeps it updated, shows what is inside it, and starts the
-game.
+## Status
 
-> **Status: early development.** Installing Minecraft + NeoForge works. Launching
-> Minecraft is implemented but has not been played through in this environment.
-> Fabric mods are detected but not loaded yet (loader milestone M2).
+The launcher is a full desktop app, ported from the author's private launcher and
+rebranded for Weave. It can create profiles, install Minecraft and loaders, launch
+the game, manage mods and import/export packs.
 
-## What it does
+**Weave profiles currently install NeoForge 21.1.x for Minecraft 1.21.1**, the
+loader's host platform. Modrinth/CurseForge resolution for a Weave profile uses
+NeoForge builds. Fabric mods do not run yet: the Fabric runtime, remapping and
+Mixin layer are milestone M2 in `weave-loader`.
 
-- Installs Minecraft 1.21.1 + NeoForge (latest for the series, pinned) into
-  `~/.weave/instances/main`.
-- Runs NeoForge's official headless installer; no manual steps.
-- Downloads libraries and the client jar with SHA-1 verification, bounded
-  concurrency, and a resumable cache.
-- Extracts natives and can download the asset index/objects.
-- Scans `mods/` and reads both `fabric.mod.json` and `neoforge.mods.toml`.
-- Shows ecosystem badges, duplicate ids, missing Fabric API and side warnings.
-- Streams install and game logs with a progress bar.
-- Enforces a memory cap (default 2 GB, never above half of system RAM).
-- Works offline; Microsoft sign-in is prepared but blocked on Mojang app approval
-  (see `docs/AUTH.md` in this repo).
+No presets are bundled. Create your own, or import a pack or preset file.
 
-## Run it
+## Features
 
-```bash
-npm install
-npm run build
-npm start
-# open http://127.0.0.1:8787
-```
+- Profiles for **Weave**, Fabric, NeoForge and Vanilla, with per-profile memory,
+  JVM arguments, Java path and game directory.
+- Modrinth and CurseForge browsing, version picking, dependency installation and
+  update checks; local jar scanning and metadata/preflight checks.
+- Offline accounts and Microsoft device-code sign-in, skins and capes.
+- Servers, playtime stats, instance manager, live log windows and crash
+  diagnosis.
+- Pack import/export: `.weave`, `.mrpack`, `.noriskpack`, CurseForge `.zip` and
+  single-file `.json` presets.
+- Automatic Temurin Java provisioning when the required runtime is missing.
+- Optional Discord presence and a local MCP server for agent tooling.
 
-The server binds to loopback only and serves the built UI. It never listens on a
-public interface.
-
-For development:
+## Development
 
 ```bash
-npm run dev:ui      # Vite on 127.0.0.1:5173
-npm run dev:server  # tsx watch, server on 127.0.0.1:8787
+bun install
+bun run dev          # frontend only, http://127.0.0.1:1420
+bun run tauri dev    # full desktop app
+bun run build        # typecheck + frontend bundle
+bun run tauri build  # distributable bundles
 ```
 
-The Vite dev server does not proxy `/api` yet; use `npm run build && npm start`
-for a complete local run.
+Rust checks on a low-spec machine:
 
-## How it is built
-
-```
-server/          Node + TypeScript
-  config.ts      paths, settings, system info
-  java.ts        runtime detection (Java 21+)
-  mojang.ts      version manifest, version JSON, downloads, hashing
-  neoforge.ts    Maven metadata, installer download/run
-  install.ts     install pipeline
-  launch.ts      command build + spawn + log streaming
-  mods.ts        jar scanning and classification
-  engine.ts      pure rules/merge/arguments logic (unit tested)
-  index.ts       loopback HTTP server + API
-src/             React UI
-shared/types.ts  types shared by server and UI
+```bash
+cd src-tauri
+CARGO_BUILD_JOBS=2 cargo check
 ```
 
-The UI talks to the server over a small JSON API (`/api/state`, `/api/install`,
-`/api/launch`, `/api/mods`, `/api/settings`, `/api/job`). The server is the only
-process with filesystem and process access.
+Do not run a full `tauri build` and a Gradle build at the same time.
 
-## Security
+## Data
 
-- Loopback only (`127.0.0.1`), no CORS, same-origin check on POST.
-- No telemetry.
-- Tokens (when Microsoft auth lands) will stay in the main process, never in
-  `localStorage`.
-- Mods are arbitrary code; the launcher warns but cannot sandbox them.
+- Linux data directory: `~/.local/share/weave-launcher`
+- Override with `WEAVE_LAUNCHER_DATA=/path`
+- Instances live in `<data>/instances/<profile-folder>`
 
-## Roadmap
+## Layout
 
-- Finish launch verification and crash reporting.
-- Modrinth mod browser and dependency install (open API).
-- Pack import/export (`.mrpack`).
-- Desktop shell and auto-update.
-- Microsoft device-code sign-in once the Azure app is approved.
+| Path | What it is |
+| --- | --- |
+| `src/` | React UI, pages, components, store and API bindings |
+| `src-tauri/src/` | Rust backend: install, launch, auth, mods, packs, MCP |
+| `src-tauri/tauri.conf.json` | Window, bundle and identifier configuration |
+| `PROGRESS.md` | Current state and next steps (handoff notes) |
+| `AGENTS.md` | Repository guide for coding agents |
 
 ## License
 
-MIT. Third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
-Weave ships no Minecraft assets or mods; everything is downloaded from official
-sources.
+MIT. See `LICENSE` and `THIRD_PARTY.md`.

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Weave Launcher",
+  "mainBinaryName": "weave-launcher",
+  "version": "0.1.6",
+  "identifier": "ml.weave.launcher",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Weave Launcher",
+        "width": 1320,
+        "height": 840,
+        "minWidth": 1024,
+        "minHeight": 660,
+        "decorations": false,
+        "resizable": true,
+        "backgroundColor": "#0C0D12"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["appimage", "deb", "rpm"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "category": "Game",
+    "shortDescription": "Weave Launcher - Minecraft with Fabric and NeoForge mods",
+    "longDescription": "A fast, Linux-first Minecraft launcher for Weave, Fabric and NeoForge profiles.",
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

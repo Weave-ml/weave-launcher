@@ -1,52 +1,57 @@
-# Launcher progress
+# Weave Launcher — progress
 
-Living document. Newest first. A fresh chat should resume from here plus the
-loader's `docs/PROGRESS.md`.
+Last updated: 2026-12-06
 
-## 2026-12-06 — skeleton complete
+## Current state
 
-### Built
+The launcher is the author's Tauri 2 desktop launcher (Rust backend + React 18
+UI), ported into this repository and rebranded for Weave. The earlier Node/React
+prototype was removed; its install/launch logic lives in `weave-loader`.
 
-- Node + TypeScript server on `127.0.0.1:8787` serving a built React UI.
-- `engine.ts`: version JSON parsing/merging, rule evaluation, placeholder
-  substitution, command building, Maven path/URL derivation, Java version parsing.
-- Install pipeline: Mojang manifest → NeoForge Maven metadata → official
-  headless installer → merged profile → libraries/client/natives/assets.
-- Launch path: builds the command, caps heap, spawns Java, streams stdout/stderr.
-- Mods: reads `weave.mod.json`, `fabric.mod.json`, `neoforge.mods.toml`; duplicate
-  ids, missing Fabric API, side notes; enable/disable by renaming.
-- Settings: memory cap (max half of RAM), Java path, offline account, versions,
-  asset toggle.
-- UI: Play / Mods / Settings, progress + log panel, ecosystem badges, brand
-  fallback SVG and `/branding/icon.png` if the user drops an icon in `assets/`.
+### Done
+
+- Source ported from the private `aragasus-launcher` repository (same author).
+- Rebranded: product/binary `Weave Launcher` / `weave-launcher`, identifier
+  `ml.weave.launcher`, data directory `~/.local/share/weave-launcher`,
+  `WEAVE_LAUNCHER_DATA` override, `.weave` pack format, `weavepack.json`
+  manifest, quarantine `.weave-quarantine`.
+- Generated a placeholder Weave icon set (dark tile, teal W); replace with the
+  final project artwork when ready.
+- **Default presets removed.** No `presets.seed.json`, no seeding code, no
+  `resolve-presets` script. Any `source: "seed"` presets left in an older
+  `launcher.json` are dropped on load. User-created and imported presets work.
+- **`weave` loader added** to profile creation, preset editing, profile groups,
+  MCP schemas and labels. A Weave profile installs NeoForge 21.1.x (the loader
+  host) and resolves Modrinth/CurseForge builds as NeoForge until the Fabric
+  runtime exists.
+- Nothing references the old launcher name in source; `Cargo.lock`/`bun.lock`
+  root package names updated.
 
 ### Verified
 
-- `npm run build` succeeds; `npm test` passes (engine tests).
-- Server starts, serves the UI, `/api/state` returns system + instance state
-  (checked via HTTP).
-- Launcher install pipeline exercised against `/tmp/weave-l-instance`:
-  NeoForge 21.1.268 installed through the official installer, 144 libraries,
-  merged profile (`cpw.mods.bootstraplauncher.BootstrapLauncher`), 180 MB total.
-- `/api/mods` parsed a synthetic Fabric jar and a synthetic NeoForge jar, reported
-  the Fabric mod, the NeoForge mod, the missing Fabric API error and the
-  "Fabric runtime not available yet" warning.
-- `/api/state` reports Java 21 at `/usr/bin/java`, the installed instance and the
-  mod count.
-- UI preview registered at `http://127.0.0.1:8787` but the browser preview did not
-  attach in this environment; the page was not visually inspected.
+- (pending this session) `bun run build` and `cargo check`.
 
 ### Not verified
 
-- Launching Minecraft (no game window opened on the user's machine).
-- Asset download against Mojang's CDN at full scale (works for index + objects;
-  not run to completion here).
-- Microsoft sign-in (blocked by Mojang app approval).
+- Full `tauri build` / running the desktop app.
+- A real game launch (still no Minecraft account or runtime).
+- Weave runtime loading Fabric mods — blocked on `weave-loader` M2.
 
-### Next
+## Next
 
-1. Add install cancellation and resume after a failed library.
-2. Add log persistence (`~/.weave/logs/latest.log`) and a crash report viewer.
-3. Modrinth browser + dependency install.
-4. Desktop shell: reuse the server, open a webview, package per OS.
-5. Microsoft device-code flow behind a setting once a client ID is available.
+1. Run the desktop app and smoke-test: create a Weave 1.21.1 profile, install,
+   launch, open Mods and Presets.
+2. Replace the placeholder icon with the final Weave artwork.
+3. Point Weave profiles at the `weave-runtime` jar once M2 lands, and switch mod
+   resolution to accept Fabric builds on Weave profiles.
+4. Add a CI job for `bun run build` + `cargo check` (Linux only, no bundling).
+
+## Notes / gotchas
+
+- NeoForge requires `launcher_profiles.json` in the data root; the installer
+  writes it.
+- The game jar for a loader profile must be named after the loader version
+  (`versions/<id>/<id>.jar`) because NeoForge's `-DignoreList` ignores that name.
+- Total memory offered to the game is capped at physical RAM minus 2 GB.
+- Microsoft sign-in uses the Live device-code endpoints; keep the account code
+  out of logs.

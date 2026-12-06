@@ -1,10 +1,31 @@
 import React from "react";
-import { createRoot } from "react-dom/client";
+import ReactDOM from "react-dom/client";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
+import { InstancesWindow } from "./components/InstancesWindow";
+import { LogsWindow } from "./components/LogsWindow";
 import "./styles.css";
 
-createRoot(document.getElementById("root")!).render(
+function windowLabel(): string | null {
+  try {
+    return getCurrentWindow().label;
+  } catch {
+    // plain browser (vite preview) has no tauri window
+    return null;
+  }
+}
+
+const label = windowLabel();
+const profileId = label?.startsWith("logs-") ? label.slice("logs-".length) : null;
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    {profileId ? (
+      <LogsWindow profileId={profileId} />
+    ) : label === "instances" ? (
+      <InstancesWindow />
+    ) : (
+      <App />
+    )}
   </React.StrictMode>,
 );

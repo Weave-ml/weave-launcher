@@ -1,40 +1,52 @@
-# AGENTS.md — weave-launcher
+# Weave Launcher — agent guide
 
-Read `PROGRESS.md` first, then the loader's `docs/PROGRESS.md` for the state of
-the mod loader this launcher installs.
-
-## Constraints
-
-- The user's machine is low-spec (8 cores, 15 GB RAM, <4 GB free). Do not run
-  multiple heavy builds, do not install Electron/Rust toolchains without asking,
-  and keep installs/test instances in `/tmp`.
-- The server must stay loopback-only. Never bind `0.0.0.0`.
-- Never store account tokens in the browser or in logs.
-- Do not bundle Minecraft, assets or mods. Download from official sources.
-
-## Layout
-
-- `server/` — Node/TypeScript, CommonJS output in `dist-server/`.
-- `src/` — React UI, built by Vite into `dist/`.
-- `shared/types.ts` — types used by both.
-- `server/engine.ts` — pure logic; put testable rules here, not in routes.
+Desktop Minecraft launcher for Weave. Tauri 2 (Rust) backend, React 18 + Vite +
+Tailwind frontend. MIT.
 
 ## Commands
 
 ```bash
-npm install
-npm run build      # tsc server + vite UI
-npm start          # 127.0.0.1:8787
-npm test           # vitest
-npm run typecheck
+bun install
+bun run build        # tsc --noEmit + vite build
+bun run tauri dev    # desktop app (starts Vite on 127.0.0.1:1420)
+cd src-tauri && CARGO_BUILD_JOBS=2 cargo check
 ```
 
-`npm run dev:server` (tsx) and `npm run dev:ui` (Vite) are available, but there is
-no Vite API proxy; build + start is the reliable path.
+The user's machine is low-spec and freezes under load:
 
-## Conventions
+- never run `tauri build` and Gradle at the same time;
+- cap Cargo at `CARGO_BUILD_JOBS=2`; reuse `CARGO_TARGET_DIR` when possible;
+- do not scan or `du` `src-tauri/target` (multiple GB);
+- no file watchers or background servers left running.
 
-- Keep `engine.ts` free of I/O so it stays unit-testable.
-- Downloads always verify SHA-1 when a hash is known.
-- Bound concurrency (4 for libraries, 8 for assets).
-- Update `PROGRESS.md` after a session.
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `src/pages/` | Play, Profiles, ProfileDetail, Presets, Mods, Skins, Servers, Settings |
+| `src/components/` | AppShell, dialogs, pickers, ProfileIcon |
+| `src/store.ts`, `src/api.ts` | Zustand state and typed Tauri command wrappers |
+| `src-tauri/src/lib.rs` | Command surface, install/launch orchestration, preflight |
+| `src-tauri/src/mc/` | Vanilla/NeoForge/Fabric install and launch |
+| `src-tauri/src/{modrinth,curseforge,packs,auth,store,mcp}.rs` | Backends |
+
+## Loader model
+
+`profile.loader` is one of `vanilla`, `fabric`, `neoforge`, `weave`.
+
+- `weave` installs and launches exactly like `neoforge` for now (Minecraft
+  1.21.1 + NeoForge 21.1.x). `modrinth::effective_loader` and
+  `curseforge::loader_type` map `weave` to NeoForge so mod resolution works.
+- Fabric runtime support is a loader-repo milestone; do not claim Fabric mods run
+  until `weave-runtime` is wired in.
+
+## Presets
+
+No presets ship with the launcher. `store.rs` drops presets whose `source` is
+`seed` on load. Preset create/edit/import/export stays functional; do not
+reintroduce a seed file or seeding code.
+
+## Data
+
+`~/.local/share/weave-launcher` (`WEAVE_LAUNCHER_DATA` overrides). Instances are
+`instances/<profile-folder>/`. Never commit instances, logs or downloaded jars.
